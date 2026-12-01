@@ -1,4 +1,4 @@
-import type { Game, JerseyMode, PlayerLine, PlayerLink, Season, Site, TeamTotals } from './types.ts';
+import { TEAM_FOUL_BOXES, type Game, type JerseyMode, type PlayerLine, type PlayerLink, type Season, type Site, type TeamTotals } from './types.ts';
 
 export const linePoints = (l: { fg2: number; fg3: number; ftm: number }): number => l.fg2 * 2 + l.fg3 * 3 + l.ftm;
 
@@ -59,16 +59,26 @@ export interface PlayerTotals {
   readonly points: number;
   readonly ftPct: number | null;
   readonly ppg: number;
+  /** Points per period played, or null if no periods were recorded. */
+  readonly pointsPerPeriod: number | null;
+  /** Personal fouls per period played, or null if no periods were recorded. */
+  readonly foulsPerPeriod: number | null;
+  /** Games in which the player had 4 or more personal fouls. */
+  readonly foulTroubleGames: number;
 }
 
+/** Personal fouls at which a game counts as foul trouble. */
+export const FOUL_TROUBLE = 4;
+
 export function playerTotals(season: Season, mode: JerseyMode, links: readonly PlayerLink[]): PlayerTotals[] {
-  const acc = new Map<string, { id: PlayerIdentity; gameIds: Set<string>; s: Omit<PlayerLine, 'jersey'> }>();
+  const acc = new Map<string, { id: PlayerIdentity; gameIds: Set<string>; trouble: number; s: Omit<PlayerLine, 'jersey'> }>();
   for (const game of season.games) {
     for (const line of game.players) {
       if (!playedIn(line)) continue;
       const id = identify(line.jersey, game.site, mode, links);
-      const cur = acc.get(id.key) ?? { id, gameIds: new Set<string>(), s: { periods: 0, fouls: 0, techs: 0, fg2: 0, fg3: 0, fta: 0, ftm: 0 } };
+      const cur = acc.get(id.key) ?? { id, gameIds: new Set<string>(), trouble: 0, s: { periods: 0, fouls: 0, techs: 0, fg2: 0, fg3: 0, fta: 0, ftm: 0 } };
       cur.gameIds.add(game.id);
+      if (line.fouls >= FOUL_TROUBLE) cur.trouble++;
       cur.s = {
         periods: cur.s.periods + line.periods, fouls: cur.s.fouls + line.fouls, techs: cur.s.techs + line.techs,
         fg2: cur.s.fg2 + line.fg2, fg3: cur.s.fg3 + line.fg3, fta: cur.s.fta + line.fta, ftm: cur.s.ftm + line.ftm,
@@ -76,10 +86,80 @@ export function playerTotals(season: Season, mode: JerseyMode, links: readonly P
       acc.set(id.key, cur);
     }
   }
-  return [...acc.values()].map(({ id, gameIds, s }) => {
+  return [...acc.values()].map(({ id, gameIds, trouble, s }) => {
     const points = linePoints(s);
-    return { key: id.key, label: id.label, sortNumber: id.sortNumber, games: gameIds.size, ...s, points, ftPct: ftPct(s.ftm, s.fta), ppg: points / gameIds.size };
+    return {
+      key: id.key, label: id.label, sortNumber: id.sortNumber, games: gameIds.size, ...s, points,
+      ftPct: ftPct(s.ftm, s.fta), ppg: points / gameIds.size,
+      pointsPerPeriod: s.periods > 0 ? points / s.periods : null,
+      foulsPerPeriod: s.periods > 0 ? s.fouls / s.periods : null,
+      foulTroubleGames: trouble,
+    };
   });
+}
+
+// ---------------------------------------------------------------- one player's games
+
+export interface GameLogEntry {
+  readonly game: Game;
+  readonly line: PlayerLine;
+  readonly points: number;
+}
+
+/** Every game a player appeared in, oldest first, joining home and away numbers as `identify` does. */
+export function playerGameLog(season: Season, key: string, mode: JerseyMode, links: readonly PlayerLink[]): GameLogEntry[] {
+  const out: GameLogEntry[] = [];
+  for (const game of byDate(season.games)) {
+    for (const line of game.players) {
+      if (playedIn(line) && identify(line.jersey, game.site, mode, links).key === key) out.push({ game, line, points: linePoints(line) });
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- by period
+
+export interface PeriodRow {
+  /** 0-4 for periods 1-5, 5 for overtime. */
+  readonly index: number;
+  readonly label: string;
+  /** Games with period data for this period. */
+  readonly games: number;
+  readonly ourPoints: number | null;
+  readonly oppPoints: number | null;
+  readonly ourFouls: number | null;
+  readonly oppFouls: number | null;
+  /** Periods in which our team reached the 5th team foul (the opponent shot two). */
+  readonly ourBonus: number;
+  /** Periods in which the opponent reached the 5th team foul (we shot two). */
+  readonly oppBonus: number;
+}
+
+const PERIOD_LABELS = ['1st', '2nd', '3rd', '4th', '5th', 'OT'];
+
+/**
+ * Averages for each period over the games that recorded both teams' period
+ * numbers. Overtime is included only if a game went to overtime, and its
+ * averages are over overtime games only.
+ */
+export function periodSummary(season: Season): { rows: PeriodRow[]; games: number } {
+  const withData = season.games.filter(g => g.ourPeriods && g.oppPeriods);
+  const rows: PeriodRow[] = [];
+  for (let i = 0; i < PERIOD_LABELS.length; i++) {
+    const gs = withData.filter(g => g.ourPeriods!.points.length > i && g.oppPeriods!.points.length > i);
+    if (i >= 5 && gs.length === 0) continue;
+    const avg = (f: (g: Game) => number) => (gs.length ? gs.reduce((s, g) => s + f(g), 0) / gs.length : null);
+    rows.push({
+      index: i, label: PERIOD_LABELS[i], games: gs.length,
+      ourPoints: avg(g => g.ourPeriods!.points[i]),
+      oppPoints: avg(g => g.oppPeriods!.points[i]),
+      ourFouls: avg(g => g.ourPeriods!.teamFouls[i] ?? 0),
+      oppFouls: avg(g => g.oppPeriods!.teamFouls[i] ?? 0),
+      ourBonus: gs.filter(g => (g.ourPeriods!.teamFouls[i] ?? 0) >= TEAM_FOUL_BOXES).length,
+      oppBonus: gs.filter(g => (g.oppPeriods!.teamFouls[i] ?? 0) >= TEAM_FOUL_BOXES).length,
+    });
+  }
+  return { rows, games: withData.length };
 }
 
 // ---------------------------------------------------------------- team and opponent totals

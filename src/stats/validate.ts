@@ -1,4 +1,4 @@
-import type { Game } from './types.ts';
+import { TEAM_FOUL_BOXES, type Game, type PeriodLine } from './types.ts';
 import { linePoints } from './season.ts';
 
 /**
@@ -40,5 +40,22 @@ export function checkGame(game: Game): Issue[] {
       issues.push({ level: 'error', where: 'Opponent', message: `Opponent totals add up to ${opp}, but the final score says ${game.oppScore}.` });
     }
   }
+  checkPeriods(issues, 'Team periods', game.ourPeriods, game.ourScore, game.players.reduce((s, l) => s + l.fouls, 0));
+  checkPeriods(issues, 'Opponent periods', game.oppPeriods, game.oppScore, game.opponentTotals?.fouls);
   return issues;
+}
+
+function checkPeriods(issues: Issue[], where: string, p: PeriodLine | undefined, finalScore: number, totalFouls: number | undefined) {
+  if (!p) return;
+  if (p.points.length < 5 || p.points.length > 6) issues.push({ level: 'error', where, message: 'Period scores need 5 periods, plus one for overtime if played.' });
+  if (p.points.some(v => !Number.isInteger(v) || v < 0)) issues.push({ level: 'error', where, message: 'Period points must be whole numbers of zero or more. A negative number usually means a period score box was misread.' });
+  const sum = p.points.reduce((s, v) => s + v, 0);
+  if (sum !== finalScore) issues.push({ level: 'error', where, message: `Period points add up to ${sum}, but the final score says ${finalScore}.` });
+  if (p.teamFouls.some(v => !Number.isInteger(v) || v < 0 || v > TEAM_FOUL_BOXES)) {
+    issues.push({ level: 'error', where, message: `Team fouls per period must be 0 to ${TEAM_FOUL_BOXES} (the boxes on the sheet).` });
+  }
+  const fouls = p.teamFouls.reduce((s, v) => s + v, 0);
+  if (totalFouls !== undefined && fouls > totalFouls) {
+    issues.push({ level: 'warning', where, message: `Team-foul boxes add up to ${fouls}, more than the ${totalFouls} personal fouls recorded.` });
+  }
 }

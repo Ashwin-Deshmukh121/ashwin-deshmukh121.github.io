@@ -1,26 +1,36 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { PlayerTotals } from '../stats/season.ts';
 import { pct } from './format.ts';
 
-type Key = 'player' | 'games' | 'periods' | 'fouls' | 'techs' | 'fg2' | 'fg3' | 'ftm' | 'fta' | 'ftPct' | 'points' | 'ppg';
+type Key = 'player' | 'points' | 'ppg' | 'pointsPerPeriod' | 'games' | 'periods' | 'fouls' | 'foulsPerPeriod'
+  | 'foulTroubleGames' | 'techs' | 'fg2' | 'fg3' | 'ftm' | 'fta' | 'ftPct';
 
-const COLS: { key: Key; label: string; title: string }[] = [
-  { key: 'points', label: 'PTS', title: 'Total points' },
-  { key: 'ppg', label: 'PPG', title: 'Points per game' },
-  { key: 'games', label: 'GP', title: 'Games played' },
-  { key: 'periods', label: 'PER', title: 'Periods played' },
-  { key: 'fouls', label: 'PF', title: 'Personal fouls' },
-  { key: 'techs', label: 'T', title: 'Technical fouls' },
-  { key: 'fg2', label: '2-PT', title: 'Two-point field goals made' },
-  { key: 'fg3', label: '3-PT', title: 'Three-point field goals made' },
-  { key: 'ftm', label: 'FTM', title: 'Free throws made' },
-  { key: 'fta', label: 'FTA', title: 'Free throws attempted' },
-  { key: 'ftPct', label: 'FT%', title: 'Free-throw percentage' },
+const rate = (v: number | null) => (v === null ? '—' : v.toFixed(1));
+
+const COLS: { key: Key; label: string; title: string; cell: (p: PlayerTotals) => ReactNode; strong?: boolean }[] = [
+  { key: 'points', label: 'PTS', title: 'Total points', cell: p => p.points, strong: true },
+  { key: 'ppg', label: 'PPG', title: 'Points per game', cell: p => p.ppg.toFixed(1) },
+  { key: 'pointsPerPeriod', label: 'PTS/PER', title: 'Points per period played', cell: p => rate(p.pointsPerPeriod) },
+  { key: 'games', label: 'GP', title: 'Games played', cell: p => p.games },
+  { key: 'periods', label: 'PER', title: 'Periods played', cell: p => p.periods },
+  { key: 'fouls', label: 'PF', title: 'Personal fouls', cell: p => p.fouls },
+  { key: 'foulsPerPeriod', label: 'PF/PER', title: 'Personal fouls per period played', cell: p => rate(p.foulsPerPeriod) },
+  { key: 'foulTroubleGames', label: '4+ PF', title: 'Games with 4 or more personal fouls', cell: p => p.foulTroubleGames },
+  { key: 'techs', label: 'T', title: 'Technical fouls', cell: p => p.techs },
+  { key: 'fg2', label: '2-PT', title: 'Two-point field goals made', cell: p => p.fg2 },
+  { key: 'fg3', label: '3-PT', title: 'Three-point field goals made', cell: p => p.fg3 },
+  { key: 'ftm', label: 'FTM', title: 'Free throws made', cell: p => p.ftm },
+  { key: 'fta', label: 'FTA', title: 'Free throws attempted', cell: p => p.fta },
+  { key: 'ftPct', label: 'FT%', title: 'Free-throw percentage', cell: p => pct(p.ftPct) },
 ];
 
-const value = (p: PlayerTotals, k: Key): number => (k === 'player' ? p.sortNumber : k === 'ftPct' ? (p.ftPct ?? -1) : p[k]);
+const value = (p: PlayerTotals, k: Key): number => {
+  if (k === 'player') return p.sortNumber;
+  const v = p[k];
+  return v === null ? -1 : v;
+};
 
-export function PlayersTab({ players, games }: { players: PlayerTotals[]; games: number }) {
+export function PlayersTab({ players, games, onPlayer }: { players: PlayerTotals[]; games: number; onPlayer: (p: PlayerTotals) => void }) {
   const [sort, setSort] = useState<{ key: Key; desc: boolean }>({ key: 'points', desc: true });
 
   const rows = useMemo(() => [...players].sort((a, b) => {
@@ -35,17 +45,17 @@ export function PlayersTab({ players, games }: { players: PlayerTotals[]; games:
   return (
     <section>
       <p className="mb-3 text-sm text-zinc-600">
-        Season totals through {games} {games === 1 ? 'game' : 'games'}. Tap a column to sort.
+        Season totals through {games} {games === 1 ? 'game' : 'games'}. Tap a column to sort, or a player for their game-by-game log.
       </p>
       <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white">
-        <table className="num w-full min-w-[720px] text-sm">
+        <table className="num w-full min-w-[860px] text-sm">
           <thead className="bg-zinc-100 text-xs uppercase tracking-wide text-zinc-600">
             <tr>
               <th aria-sort={aria('player')} className="sticky left-0 z-10 bg-zinc-100 px-3 py-2 text-left">
                 <button onClick={() => click('player')} className="font-semibold uppercase">Player{arrow('player')}</button>
               </th>
               {COLS.map(c => (
-                <th key={c.key} aria-sort={aria(c.key)} className={`px-2 py-2 text-right ${c.key === 'points' ? 'bg-zinc-200' : ''}`}>
+                <th key={c.key} aria-sort={aria(c.key)} className={`px-2 py-2 text-right whitespace-nowrap ${c.strong ? 'bg-zinc-200' : ''}`}>
                   <button onClick={() => click(c.key)} title={c.title} className="font-semibold uppercase">{c.label}{arrow(c.key)}</button>
                 </th>
               ))}
@@ -54,24 +64,22 @@ export function PlayersTab({ players, games }: { players: PlayerTotals[]; games:
           <tbody className="divide-y divide-zinc-100">
             {rows.map(p => (
               <tr key={p.key} className="hover:bg-zinc-50">
-                <th scope="row" className="sticky left-0 z-10 bg-white px-3 py-2 text-left font-semibold whitespace-nowrap">{p.label}</th>
-                <td className="bg-zinc-50 px-2 py-2 text-right font-bold">{p.points}</td>
-                <td className="px-2 py-2 text-right">{p.ppg.toFixed(1)}</td>
-                <td className="px-2 py-2 text-right">{p.games}</td>
-                <td className="px-2 py-2 text-right">{p.periods}</td>
-                <td className="px-2 py-2 text-right">{p.fouls}</td>
-                <td className="px-2 py-2 text-right">{p.techs}</td>
-                <td className="px-2 py-2 text-right">{p.fg2}</td>
-                <td className="px-2 py-2 text-right">{p.fg3}</td>
-                <td className="px-2 py-2 text-right">{p.ftm}</td>
-                <td className="px-2 py-2 text-right">{p.fta}</td>
-                <td className="px-2 py-2 text-right">{pct(p.ftPct)}</td>
+                <th scope="row" className="sticky left-0 z-10 bg-white px-3 py-2 text-left whitespace-nowrap">
+                  <button onClick={() => onPlayer(p)} className="font-semibold text-accent underline decoration-orange-300 underline-offset-4 hover:decoration-accent">
+                    {p.label}
+                  </button>
+                </th>
+                {COLS.map(c => (
+                  <td key={c.key} className={`px-2 py-2 text-right ${c.strong ? 'bg-zinc-50 font-bold' : ''} ${c.key === 'foulTroubleGames' && p.foulTroubleGames > 0 ? 'font-semibold text-orange-800' : ''}`}>
+                    {c.cell(p)}
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-zinc-500 sm:grid-cols-4">
+      <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-zinc-500 sm:grid-cols-3 lg:grid-cols-4">
         {COLS.map(c => <div key={c.key}><dt className="inline font-semibold">{c.label}</dt> <dd className="inline">{c.title}</dd></div>)}
       </dl>
     </section>

@@ -42,6 +42,21 @@ export interface TeamTotals {
   readonly techs: number;
 }
 
+/**
+ * One team's numbers period by period. Index 0-4 are periods 1-5; index 5, when
+ * present, is overtime.
+ * - points: from the period score boxes (each box minus the one before it).
+ * - teamFouls: the slashed team-foul boxes, so 0 to 5. The sheet has five boxes
+ *   per period, so 5 means "reached the bonus" rather than an exact count.
+ */
+export interface PeriodLine {
+  readonly points: readonly number[];
+  readonly teamFouls: readonly number[];
+}
+
+export const REGULATION_PERIODS = 5;
+export const TEAM_FOUL_BOXES = 5;
+
 export interface Game {
   readonly id: string;
   /** ISO date, YYYY-MM-DD. */
@@ -53,6 +68,9 @@ export interface Game {
   readonly players: readonly PlayerLine[];
   /** Optional: only when the opponent's page was scanned too. */
   readonly opponentTotals?: TeamTotals;
+  /** Optional period-by-period numbers for our team and the opponent. */
+  readonly ourPeriods?: PeriodLine;
+  readonly oppPeriods?: PeriodLine;
 }
 
 export interface Season {

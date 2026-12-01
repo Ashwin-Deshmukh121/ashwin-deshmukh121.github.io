@@ -2,15 +2,18 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { getTeam } from '../data/teams.ts';
 import type { Team } from '../stats/types.ts';
-import { playerTotals, teamSummary } from '../stats/season.ts';
+import { periodSummary, playerGameLog, playerTotals, teamSummary, type PlayerTotals } from '../stats/season.ts';
 import { PlayersTab } from '../components/PlayersTab.tsx';
 import { TeamTab } from '../components/TeamTab.tsx';
 import { VersusTab } from '../components/VersusTab.tsx';
+import { PeriodTab } from '../components/PeriodTab.tsx';
+import { GameLogDialog } from '../components/GameLogDialog.tsx';
 
 const TABS = [
   { id: 'players', label: 'Players' },
   { id: 'team', label: 'Team' },
-  { id: 'versus', label: 'Team vs. Opponents' },
+  { id: 'versus', label: 'vs. Opponents' },
+  { id: 'periods', label: 'By Period' },
 ] as const;
 type TabId = (typeof TABS)[number]['id'];
 
@@ -18,6 +21,7 @@ export function SeasonPage() {
   const { slug = '' } = useParams();
   const [params, setParams] = useSearchParams();
   const [team, setTeam] = useState<Team | null | undefined>(undefined);
+  const [openPlayer, setOpenPlayer] = useState<PlayerTotals | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -32,6 +36,11 @@ export function SeasonPage() {
 
   const players = useMemo(() => (team && season ? playerTotals(season, team.jerseyMode, team.playerLinks) : []), [team, season]);
   const summary = useMemo(() => (season ? teamSummary(season) : undefined), [season]);
+  const periods = useMemo(() => (season ? periodSummary(season) : { rows: [], games: 0 }), [season]);
+  const log = useMemo(
+    () => (team && season && openPlayer ? playerGameLog(season, openPlayer.key, team.jerseyMode, team.playerLinks) : []),
+    [team, season, openPlayer],
+  );
 
   const set = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -95,13 +104,16 @@ export function SeasonPage() {
         {season.games.length === 0 ? (
           <p className="text-zinc-600">No games recorded yet this season.</p>
         ) : tab === 'players' ? (
-          <PlayersTab players={players} games={season.games.length} />
+          <PlayersTab players={players} games={season.games.length} onPlayer={setOpenPlayer} />
         ) : tab === 'team' ? (
           <TeamTab season={season} summary={summary} />
-        ) : (
+        ) : tab === 'versus' ? (
           <VersusTab summary={summary} />
+        ) : (
+          <PeriodTab rows={periods.rows} games={periods.games} totalGames={season.games.length} />
         )}
       </div>
+      <GameLogDialog player={openPlayer} log={log} onClose={() => setOpenPlayer(null)} />
     </main>
   );
 }

@@ -85,3 +85,49 @@ test('sample data passes every scoresheet check', () => {
 test('sample games never end tied', () => {
   for (const team of SAMPLE_TEAMS) for (const s of team.seasons) for (const g of s.games) assert.notEqual(g.ourScore, g.oppScore, `${team.slug} ${g.id}`);
 });
+
+import { periodSummary, playerGameLog } from '../src/stats/season.ts';
+
+test('per-period rates and foul trouble', () => {
+  const season: Season = { id: 's', label: 's', games: [
+    game('g1', 'home', [line('7', { fg2: 4, periods: 2, fouls: 4 })], 1),
+    game('g2', 'home', [line('7', { fg2: 2, periods: 4, fouls: 2 })], 1),
+  ] };
+  const [p] = playerTotals(season, 'single', []);
+  assert.equal(p.pointsPerPeriod, 12 / 6);
+  assert.equal(p.foulsPerPeriod, 1);
+  assert.equal(p.foulTroubleGames, 1);
+});
+
+test('game log joins home and away numbers, oldest first', () => {
+  const season: Season = { id: 's', label: 's', games: [
+    game('g2', 'away', [line('21', { fg2: 1 })], 1, { date: '2027-01-09' }),
+    game('g1', 'home', [line('12', { fg3: 1 })], 1, { date: '2027-01-02' }),
+  ] };
+  const log = playerGameLog(season, '#12', 'home-away', [{ home: '12', away: '21' }]);
+  assert.deepEqual(log.map(e => [e.game.id, e.points]), [['g1', 3], ['g2', 2]]);
+});
+
+test('period summary averages each period and counts bonus periods', () => {
+  const p = (points: number[], teamFouls: number[]) => ({ points, teamFouls });
+  const season: Season = { id: 's', label: 's', games: [
+    game('g1', 'home', [line('1', { fg2: 10 })], 10, { ourPeriods: p([4, 4, 4, 4, 4], [1, 2, 3, 4, 5]), oppPeriods: p([2, 2, 2, 2, 2], [5, 0, 0, 0, 0]) }),
+    game('g2', 'home', [line('1', { fg2: 10 })], 12, { ourPeriods: p([2, 4, 4, 4, 6], [1, 2, 3, 4, 5]), oppPeriods: p([4, 2, 2, 2, 2], [5, 5, 0, 0, 0]) }),
+    game('g3', 'home', [line('1', { fg2: 1 })], 0),
+  ] };
+  const { rows, games } = periodSummary(season);
+  assert.equal(games, 2, 'only games with both teams’ period numbers count');
+  assert.equal(rows.length, 5, 'no overtime row without an overtime game');
+  assert.equal(rows[0].ourPoints, 3);
+  assert.equal(rows[0].oppPoints, 3);
+  assert.equal(rows[4].ourBonus, 2);
+  assert.equal(rows[0].oppBonus, 2);
+  assert.equal(rows[1].oppBonus, 1);
+});
+
+test('checks flag period scores that do not add up to the final score', () => {
+  const g = game('g1', 'home', [line('1', { fg2: 5 })], 0, { ourPeriods: { points: [2, 2, 2, 2, 1], teamFouls: [0, 0, 0, 0, 0] } });
+  assert.ok(checkGame(g).some(i => i.where === 'Team periods' && /add up to 9/.test(i.message)));
+  const bad = game('g1', 'home', [line('1', { fg2: 5 })], 0, { ourPeriods: { points: [2, 2, 2, 2, 2], teamFouls: [6, 0, 0, 0, 0] } });
+  assert.ok(checkGame(bad).some(i => /0 to 5/.test(i.message)));
+});
