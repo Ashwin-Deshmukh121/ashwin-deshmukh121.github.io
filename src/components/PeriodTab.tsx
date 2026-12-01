@@ -26,7 +26,7 @@ export function PeriodTab({ rows, games, totalGames }: { rows: PeriodRow[]; game
     return <p className="text-zinc-600">No games with period scores for both teams yet.</p>;
   }
   const maxPts = Math.max(1, ...rows.flatMap(r => [r.ourPoints ?? 0, r.oppPoints ?? 0]));
-  const maxFouls = 5;
+  const maxFouls = Math.max(5, ...rows.flatMap(r => [r.ourFouls ?? 0, r.oppFouls ?? 0]));
   return (
     <section className="space-y-6">
       <p className="text-sm text-zinc-600">
@@ -96,7 +96,7 @@ export function PeriodTab({ rows, games, totalGames }: { rows: PeriodRow[]; game
         </div>
         <p className="mt-2 text-xs text-zinc-500">
           "They shot 2" counts the periods in which our team reached its 5th team foul, sending the other team to the line for two shots; "We shot 2" is the reverse. 3/8 means 3 of 8 games.
-          The sheet has five team-foul boxes per period, so these averages count fouls up to the fifth.
+         
         </p>
       </div>
     </section>

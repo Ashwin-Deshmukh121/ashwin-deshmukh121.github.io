@@ -1,4 +1,4 @@
-import { TEAM_FOUL_BOXES, type Game, type JerseyMode, type PlayerLine, type PlayerLink, type Season, type Site, type TeamTotals } from './types.ts';
+import { BONUS_FOUL, type Game, type JerseyMode, type PlayerLine, type PlayerLink, type Season, type Site, type TeamTotals } from './types.ts';
 
 export const linePoints = (l: { fg2: number; fg3: number; ftm: number }): number => l.fg2 * 2 + l.fg3 * 3 + l.ftm;
 
@@ -155,8 +155,8 @@ export function periodSummary(season: Season): { rows: PeriodRow[]; games: numbe
       oppPoints: avg(g => g.oppPeriods!.points[i]),
       ourFouls: avg(g => g.ourPeriods!.teamFouls[i] ?? 0),
       oppFouls: avg(g => g.oppPeriods!.teamFouls[i] ?? 0),
-      ourBonus: gs.filter(g => (g.ourPeriods!.teamFouls[i] ?? 0) >= TEAM_FOUL_BOXES).length,
-      oppBonus: gs.filter(g => (g.oppPeriods!.teamFouls[i] ?? 0) >= TEAM_FOUL_BOXES).length,
+      ourBonus: gs.filter(g => (g.ourPeriods!.teamFouls[i] ?? 0) >= BONUS_FOUL).length,
+      oppBonus: gs.filter(g => (g.oppPeriods!.teamFouls[i] ?? 0) >= BONUS_FOUL).length,
     });
   }
   return { rows, games: withData.length };

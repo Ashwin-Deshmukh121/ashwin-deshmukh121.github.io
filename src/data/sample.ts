@@ -34,8 +34,8 @@ function makeGames(seed: number, homeNumbers: string[], awayNumbers: string[]): 
     for (let left = total - parts.reduce((a, b) => a + b, 0); left > 0; left--) parts[int(0, 4)]++;
     return parts;
   };
-  /** Team fouls per period, capped at the five boxes on the sheet. */
-  const fouls = (total: number, weights: number[]): number[] => split(total, weights).map(n => Math.min(5, n));
+  /** Team fouls per period, capped at the ten boxes on the sheet. */
+  const fouls = (total: number, weights: number[]): number[] => split(total, weights).map(n => Math.min(10, n));
   const periods = (points: number, teamFouls: number, scoreW: number[], foulW: number[]): PeriodLine =>
     ({ points: split(points, scoreW), teamFouls: fouls(teamFouls, foulW) });
   const games: Game[] = [];

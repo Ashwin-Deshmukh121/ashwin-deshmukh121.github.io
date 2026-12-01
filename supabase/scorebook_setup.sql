@@ -1,0 +1,158 @@
+-- Scorebook database setup.
+--
+-- Runs in a Supabase project that may be shared with another app. Everything
+-- lives in its own `scorebook` schema; nothing outside it is created, changed
+-- or dropped, apart from reading auth.uid() for sign-in.
+--
+-- Data rules (see AGENTS.md): players are jersey numbers only, never names;
+-- opponents are team totals only.
+--
+-- Access:
+--   * anyone (anon) may READ teams, jersey links, seasons and games, which is what
+--     the public coach pages show;
+--   * only signed-in users listed in scorebook.editors may WRITE;
+--   * the editors list itself is not reachable through the API.
+--
+-- Safe to run more than once.
+
+create schema if not exists scorebook;
+
+-- ------------------------------------------------------------------ editors
+
+create table if not exists scorebook.editors (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  note text not null default '',
+  added_at timestamptz not null default now()
+);
+
+create or replace function scorebook.is_editor()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from scorebook.editors e where e.user_id = auth.uid());
+$$;
+
+-- ------------------------------------------------------------------ teams
+
+create table if not exists scorebook.teams (
+  id uuid primary key default gen_random_uuid(),
+  -- Reserved: 'scorekeeper' (the scorekeeper page) and 'sample…' (the invented example teams).
+  slug text not null unique check (slug ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(slug) between 2 and 40
+                                   and slug <> 'scorekeeper' and slug not like 'sample%'),
+  name text not null check (char_length(btrim(name)) between 1 and 80),
+  jersey_mode text not null default 'single' check (jersey_mode in ('single', 'home-away')),
+  created_at timestamptz not null default now()
+);
+
+-- Home-away mode: which home number and away number are the same player.
+create table if not exists scorebook.player_links (
+  team_id uuid not null references scorebook.teams (id) on delete cascade,
+  home text not null check (home ~ '^[0-9]{1,2}$'),
+  away text not null check (away ~ '^[0-9]{1,2}$'),
+  primary key (team_id, home),
+  unique (team_id, away)
+);
+
+create table if not exists scorebook.seasons (
+  id uuid primary key default gen_random_uuid(),
+  team_id uuid not null references scorebook.teams (id) on delete cascade,
+  label text not null check (char_length(btrim(label)) between 1 and 40),
+  created_at timestamptz not null default now(),
+  unique (team_id, label)
+);
+
+-- One row per game. Player lines and period numbers are small JSON values that
+-- the app checks against the scoresheet's own math before saving.
+--   players:          [{jersey, periods, fouls, techs, fg2, fg3, fta, ftm}, ...]
+--   opponent_totals:  {fg2, fg3, fta, ftm, fouls, techs} or null
+--   our_periods / opp_periods: {points: [..5 or 6], teamFouls: [..5 or 6]} or null
+create table if not exists scorebook.games (
+  id uuid primary key default gen_random_uuid(),
+  season_id uuid not null references scorebook.seasons (id) on delete cascade,
+  played_on date not null,
+  opponent text not null check (char_length(btrim(opponent)) between 1 and 80),
+  site text not null check (site in ('home', 'away')),
+  our_score integer not null check (our_score between 0 and 300),
+  opp_score integer not null check (opp_score between 0 and 300),
+  players jsonb not null check (jsonb_typeof(players) = 'array' and jsonb_array_length(players) <= 30),
+  opponent_totals jsonb check (opponent_totals is null or jsonb_typeof(opponent_totals) = 'object'),
+  our_periods jsonb check (our_periods is null or jsonb_typeof(our_periods) = 'object'),
+  opp_periods jsonb check (opp_periods is null or jsonb_typeof(opp_periods) = 'object'),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists games_season_idx on scorebook.games (season_id, played_on);
+create index if not exists seasons_team_idx on scorebook.seasons (team_id);
+
+-- No name field may ever be stored in a player line.
+create or replace function scorebook.players_have_no_names(p jsonb)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select not exists (
+    select 1 from jsonb_array_elements(p) as line
+    where jsonb_typeof(line) <> 'object'
+       or exists (select 1 from jsonb_object_keys(line) k
+                  where k not in ('jersey', 'periods', 'fouls', 'techs', 'fg2', 'fg3', 'fta', 'ftm'))
+  );
+$$;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'games_players_jersey_numbers_only') then
+    alter table scorebook.games
+      add constraint games_players_jersey_numbers_only check (scorebook.players_have_no_names(players));
+  end if;
+end $$;
+
+create or replace function scorebook.touch_updated_at()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists games_touch_updated_at on scorebook.games;
+create trigger games_touch_updated_at before update on scorebook.games
+  for each row execute function scorebook.touch_updated_at();
+
+-- ------------------------------------------------------------------ access
+
+alter table scorebook.editors enable row level security;
+alter table scorebook.teams enable row level security;
+alter table scorebook.player_links enable row level security;
+alter table scorebook.seasons enable row level security;
+alter table scorebook.games enable row level security;
+
+revoke all on all tables in schema scorebook from anon, authenticated;
+revoke all on all functions in schema scorebook from public, anon, authenticated;
+
+grant usage on schema scorebook to anon, authenticated;
+grant select on scorebook.teams, scorebook.player_links, scorebook.seasons, scorebook.games to anon, authenticated;
+grant insert, update, delete on scorebook.teams, scorebook.player_links, scorebook.seasons, scorebook.games to authenticated;
+grant execute on function scorebook.is_editor() to authenticated;
+grant execute on function scorebook.players_have_no_names(jsonb) to anon, authenticated;
+-- scorebook.editors: no grants. Add editors in the SQL editor only.
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['teams', 'player_links', 'seasons', 'games'] loop
+    execute format('drop policy if exists "public read" on scorebook.%I', t);
+    execute format('create policy "public read" on scorebook.%I for select to anon, authenticated using (true)', t);
+    execute format('drop policy if exists "editors write" on scorebook.%I', t);
+    execute format(
+      'create policy "editors write" on scorebook.%I for all to authenticated using (scorebook.is_editor()) with check (scorebook.is_editor())', t);
+  end loop;
+end $$;

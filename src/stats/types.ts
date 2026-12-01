@@ -46,8 +46,8 @@ export interface TeamTotals {
  * One team's numbers period by period. Index 0-4 are periods 1-5; index 5, when
  * present, is overtime.
  * - points: from the period score boxes (each box minus the one before it).
- * - teamFouls: the slashed team-foul boxes, so 0 to 5. The sheet has five boxes
- *   per period, so 5 means "reached the bonus" rather than an exact count.
+ * - teamFouls: the slashed team-foul boxes, 0 to 10 (two rows of five per
+ *   period). The 5th foul sends the other team to the line for two shots.
  */
 export interface PeriodLine {
   readonly points: readonly number[];
@@ -55,7 +55,9 @@ export interface PeriodLine {
 }
 
 export const REGULATION_PERIODS = 5;
-export const TEAM_FOUL_BOXES = 5;
+export const TEAM_FOUL_BOXES = 10;
+/** Team foul at which the other team shoots two free throws, for that foul and every one after it in the period. */
+export const BONUS_FOUL = 5;
 
 export interface Game {
   readonly id: string;

@@ -1,0 +1,77 @@
+import { TEAM_FOUL_BOXES, type PeriodLine, type PlayerLine, type TeamTotals } from '../stats/types.ts';
+import { linePoints } from '../stats/season.ts';
+import type { PageScan } from '../../supabase/functions/_shared/pageScan.ts';
+
+/**
+ * Turning a scanned page into a draft game for the scorekeeper to review.
+ * The scan shape itself lives in supabase/functions/_shared/pageScan.ts so the
+ * scan function can bundle it.
+ */
+export { PAGE_SCAN_SCHEMA, SCAN_INSTRUCTIONS, parsePageScan, MAX_TEAM_FOULS } from '../../supabase/functions/_shared/pageScan.ts';
+export type { PageScan, ScannedPlayer } from '../../supabase/functions/_shared/pageScan.ts';
+
+// ------------------------------------------------------------------ to a draft
+
+export interface DraftSide {
+  score: number;
+  players: PlayerLine[];
+  totals: TeamTotals;
+  periods?: PeriodLine;
+}
+
+const z = (v: number | null | undefined) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : 0);
+
+/**
+ * Turn one page's scan into one team's draft numbers plus plain-language notes
+ * about anything unread or inconsistent. Nothing is silently "fixed": unread
+ * values become 0 and are listed in the notes for the scorekeeper to check.
+ */
+export function sideFromScan(scan: PageScan, who: 'Our team' | 'Opponent'): { side: DraftSide; notes: string[] } {
+  const notes: string[] = scan.warnings.map(w => `${who}: ${w}`);
+  const players: PlayerLine[] = [];
+  for (const p of scan.players) {
+    const jersey = (p.jersey ?? '').replace(/\D/g, '');
+    if (!jersey) { notes.push(`${who}: a player row with no readable jersey number was skipped.`); continue; }
+    const unread = (['periodsPlayed', 'personalFouls', 'technicals', 'fg2', 'fg3', 'fta', 'ftm'] as const).filter(k => p[k] === null && k !== 'technicals');
+    if (unread.length && unread.length < 7) notes.push(`${who} #${jersey}: could not read ${unread.join(', ')}; set to 0.`);
+    const line: PlayerLine = {
+      jersey, periods: Math.min(5, z(p.periodsPlayed)), fouls: z(p.personalFouls), techs: z(p.technicals),
+      fg2: z(p.fg2), fg3: z(p.fg3), fta: z(p.fta), ftm: z(p.ftm),
+    };
+    if (p.writtenPoints !== null && p.writtenPoints !== linePoints(line)) {
+      notes.push(`${who} #${jersey}: TP is written as ${p.writtenPoints}, but 2's, 3's and FTM make ${linePoints(line)}.`);
+    }
+    players.push(line);
+  }
+
+  const b = scan.periodScoreBoxes;
+  const boxes = [b.first, b.second, b.halftime, b.fourth, b.final];
+  const lineSum = players.reduce((s, l) => s + linePoints(l), 0);
+  const score = b.final ?? scan.runningScore ?? scan.teamTotals.points ?? lineSum;
+  if (b.final === null) notes.push(`${who}: FINAL SCORE box not read; using ${score}.`);
+  if (scan.runningScore !== null && b.final !== null && scan.runningScore !== b.final) {
+    notes.push(`${who}: running score reaches ${scan.runningScore}, but FINAL SCORE says ${b.final}.`);
+  }
+
+  let periods: PeriodLine | undefined;
+  if (boxes.every(v => v !== null)) {
+    const cum = boxes as number[];
+    // The 5th period figure includes any overtime, since the sheet has no overtime score box.
+    const points = cum.map((v, i) => v - (i === 0 ? 0 : cum[i - 1]));
+    if (points.some(v => v < 0)) notes.push(`${who}: period score boxes go down at some point (${cum.join(', ')}); one is probably misread.`);
+    periods = { points, teamFouls: [0, 1, 2, 3, 4].map(i => Math.min(TEAM_FOUL_BOXES, z(scan.teamFoulsByPeriod[i]))) };
+  } else {
+    notes.push(`${who}: not every period score box was read, so period numbers were left out.`);
+  }
+
+  const totals: TeamTotals = {
+    fg2: players.reduce((s, l) => s + l.fg2, 0), fg3: players.reduce((s, l) => s + l.fg3, 0),
+    fta: players.reduce((s, l) => s + l.fta, 0), ftm: players.reduce((s, l) => s + l.ftm, 0),
+    fouls: players.reduce((s, l) => s + l.fouls, 0), techs: players.reduce((s, l) => s + l.techs, 0),
+  };
+  const t = scan.teamTotals;
+  for (const k of ['fg2', 'fg3', 'fta', 'ftm'] as const) {
+    if (t[k] !== null && t[k] !== totals[k]) notes.push(`${who}: TEAM TOTALS ${k.toUpperCase()} is written as ${t[k]}, but the player rows add up to ${totals[k]}.`);
+  }
+  return { side: { score, players, totals, ...(periods ? { periods } : {}) }, notes };
+}

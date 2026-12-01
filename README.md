@@ -23,19 +23,31 @@ Each team chooses one of two modes:
 
 Each game can carry `ourPeriods` and `oppPeriods`: points per period (from the
 period score boxes, each minus the one before) and team fouls per period (the
-slashed team-foul boxes). The sheet has five team-foul boxes per period, so a
-5 means "reached the bonus" and fouls past the fifth are not counted per period.
+slashed team-foul boxes, 0 to 10: two rows of five per period). The 5th team
+foul sends the other team to the line for two shots.
 
-## Current status
+## Scorekeeper
 
-The season page runs on two invented sample teams (`/sample` and
-`/sample-home-away`). Next steps:
+`/scorekeeper` is the scorekeeper's page (sign-in required, editors only):
 
-1. Supabase database and the scorekeeper's sign-in.
-2. Scan and review screen: photograph a game page, read it with OpenAI vision
-   through a Supabase function, check it against the scoresheet's own math
-   (see `src/stats/validate.ts`), correct, and save.
-3. Swap `src/data/teams.ts` from sample data to the database.
+- set up teams: name, page link, jersey mode and home/away pairs, seasons;
+- **add a game**: photograph our page (and optionally the opponent's); the photo is
+  read by OpenAI through the `scorebook-scan` Supabase function; review the numbers
+  with the scoresheet checks from `src/stats/validate.ts`, correct, and save;
+- edit or delete games.
+
+Connecting a Supabase project is described in [docs/SETUP.md](docs/SETUP.md).
+Without it, the site still shows the two sample teams.
+
+## Backend
+
+- `supabase/scorebook_setup.sql`: the `scorebook` schema (public read, editor-only
+  write, no name fields allowed), tested against local Postgres in `tests/database.test.ts`.
+- `supabase/functions/scorebook-scan/`: reads one page photo with OpenAI vision.
+  Only editors may call it. The shared request/response shape and the mapping from
+  a scan to a draft game are in `src/scan/`.
+- `.github/workflows/keep-awake.yml`: a small read every few days so the free
+  Supabase project does not pause.
 
 ## Development
 
@@ -61,7 +73,9 @@ like `/smith` into the hash route, so coaches can be given short links.
 
 ```text
 src/stats/       Pure data model, season totals and scoresheet checks (no React)
-src/data/        Where pages get team data (sample data for now)
+src/data/        Team data: sample teams, Supabase client, row mapping, editor writes
+src/scan/        Scan shape, scan-to-draft mapping, photo shrinking
+supabase/        Database setup SQL and the scan function
 src/pages/       Home page and coach season page
 src/components/  The three tabs and formatting helpers
 tests/           node --test tests for the calculations and checks

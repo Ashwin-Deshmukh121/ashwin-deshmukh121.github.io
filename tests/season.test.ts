@@ -128,6 +128,6 @@ test('period summary averages each period and counts bonus periods', () => {
 test('checks flag period scores that do not add up to the final score', () => {
   const g = game('g1', 'home', [line('1', { fg2: 5 })], 0, { ourPeriods: { points: [2, 2, 2, 2, 1], teamFouls: [0, 0, 0, 0, 0] } });
   assert.ok(checkGame(g).some(i => i.where === 'Team periods' && /add up to 9/.test(i.message)));
-  const bad = game('g1', 'home', [line('1', { fg2: 5 })], 0, { ourPeriods: { points: [2, 2, 2, 2, 2], teamFouls: [6, 0, 0, 0, 0] } });
-  assert.ok(checkGame(bad).some(i => /0 to 5/.test(i.message)));
+  const bad = game('g1', 'home', [line('1', { fg2: 5 })], 0, { ourPeriods: { points: [2, 2, 2, 2, 2], teamFouls: [11, 0, 0, 0, 0] } });
+  assert.ok(checkGame(bad).some(i => /0 to 10/.test(i.message)));
 });

@@ -1,0 +1,105 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+
+const EDITOR = '11111111-1111-4111-8111-111111111111';
+const STRANGER = '22222222-2222-4222-8222-222222222222';
+const setupSql = () => readFile(new URL('../supabase/scorebook_setup.sql', import.meta.url), 'utf8');
+
+/** A local Postgres shaped like Supabase: anon/authenticated roles and auth.uid(). */
+async function supabaseLike() {
+  const db = new PGlite();
+  await db.exec(`
+    create role anon; create role authenticated;
+    create schema auth;
+    create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable
+      as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
+    insert into auth.users values ('${EDITOR}'), ('${STRANGER}');
+    -- Stand-in for the other app sharing the project.
+    create table public.other_app_table (id int primary key);
+    insert into public.other_app_table values (1);
+  `);
+  return db;
+}
+
+async function as(db: PGlite, role: 'anon' | 'authenticated' | 'postgres', uid: string | null, sql: string, params: unknown[] = []) {
+  await db.exec(`reset role; select set_config('test.uid', '${uid ?? ''}', false);`);
+  if (role !== 'postgres') await db.exec(`set role ${role}`);
+  try {
+    return await db.query(sql, params);
+  } finally {
+    await db.exec('reset role');
+  }
+}
+
+const teamInsert = "insert into scorebook.teams (slug, name) values ('smith', 'Smith 8th Grade') returning id";
+
+test('setup runs twice and leaves the other app untouched', async () => {
+  const db = await supabaseLike();
+  await db.exec(await setupSql());
+  await db.exec(await setupSql());
+  const other = await db.query('select count(*)::int as n from public.other_app_table');
+  assert.equal((other.rows[0] as { n: number }).n, 1);
+  const outside = await db.query(
+    "select count(*)::int as n from pg_tables where schemaname not in ('scorebook', 'auth', 'pg_catalog', 'information_schema') and tablename <> 'other_app_table'");
+  assert.equal((outside.rows[0] as { n: number }).n, 0, 'no tables created outside the scorebook schema');
+});
+
+test('anyone can read, nobody but an editor can write', async () => {
+  const db = await supabaseLike();
+  await db.exec(await setupSql());
+  await db.exec(`insert into scorebook.editors (user_id) values ('${EDITOR}')`);
+
+  await assert.rejects(as(db, 'anon', null, teamInsert), /row-level security|permission denied/);
+  await assert.rejects(as(db, 'authenticated', STRANGER, teamInsert), /row-level security/);
+
+  const made = await as(db, 'authenticated', EDITOR, teamInsert);
+  const teamId = (made.rows[0] as { id: string }).id;
+  const season = await as(db, 'authenticated', EDITOR, "insert into scorebook.seasons (team_id, label) values ($1, '2026–27') returning id", [teamId]);
+  const seasonId = (season.rows[0] as { id: string }).id;
+  await as(db, 'authenticated', EDITOR,
+    `insert into scorebook.games (season_id, played_on, opponent, site, our_score, opp_score, players)
+     values ($1, '2027-01-08', 'Eastview', 'home', 4, 2, '[{"jersey":"12","periods":4,"fouls":1,"techs":0,"fg2":2,"fg3":0,"fta":0,"ftm":0}]')`, [seasonId]);
+
+  const read = await as(db, 'anon', null, 'select t.slug, g.opponent from scorebook.games g join scorebook.seasons s on s.id = g.season_id join scorebook.teams t on t.id = s.team_id');
+  assert.deepEqual(read.rows, [{ slug: 'smith', opponent: 'Eastview' }]);
+
+  await assert.rejects(as(db, 'anon', null, 'delete from scorebook.games'), /permission denied/);
+  const strangerDelete = await as(db, 'authenticated', STRANGER, 'delete from scorebook.games');
+  assert.equal(strangerDelete.affectedRows, 0, 'a signed-in non-editor deletes nothing');
+  const strangerUpdate = await as(db, 'authenticated', STRANGER, "update scorebook.teams set name = 'Hacked'");
+  assert.equal(strangerUpdate.affectedRows, 0);
+});
+
+test('the editors list cannot be read or changed through the API roles', async () => {
+  const db = await supabaseLike();
+  await db.exec(await setupSql());
+  await db.exec(`insert into scorebook.editors (user_id) values ('${EDITOR}')`);
+  await assert.rejects(as(db, 'anon', null, 'select * from scorebook.editors'), /permission denied/);
+  await assert.rejects(as(db, 'authenticated', EDITOR, 'select * from scorebook.editors'), /permission denied/);
+  await assert.rejects(as(db, 'authenticated', STRANGER, `insert into scorebook.editors (user_id) values ('${STRANGER}')`), /permission denied/);
+  const check = await as(db, 'authenticated', EDITOR, 'select scorebook.is_editor() as ok');
+  assert.equal((check.rows[0] as { ok: boolean }).ok, true);
+});
+
+test('a player line with a name field is refused', async () => {
+  const db = await supabaseLike();
+  await db.exec(await setupSql());
+  const team = await db.query<{ id: string }>(teamInsert);
+  const season = await db.query<{ id: string }>("insert into scorebook.seasons (team_id, label) values ($1, 's') returning id", [team.rows[0].id]);
+  await assert.rejects(db.query(
+    `insert into scorebook.games (season_id, played_on, opponent, site, our_score, opp_score, players)
+     values ($1, '2027-01-08', 'X', 'home', 0, 0, '[{"jersey":"12","name":"Maya","periods":1,"fouls":0,"techs":0,"fg2":0,"fg3":0,"fta":0,"ftm":0}]')`,
+    [season.rows[0].id]), /jersey_numbers_only/);
+});
+
+test('team links must be clean lowercase slugs', async () => {
+  const db = await supabaseLike();
+  await db.exec(await setupSql());
+  await assert.rejects(db.query("insert into scorebook.teams (slug, name) values ('Smith Team', 'x')"), /check/);
+  await assert.rejects(db.query("insert into scorebook.teams (slug, name) values ('scorekeeper', 'x')"), /check/);
+  await assert.rejects(db.query("insert into scorebook.teams (slug, name) values ('sample-2', 'x')"), /check/);
+  await db.query("insert into scorebook.teams (slug, name) values ('smith-8th', 'x')");
+});
