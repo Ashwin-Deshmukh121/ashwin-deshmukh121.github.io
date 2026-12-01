@@ -1,0 +1,73 @@
+/**
+ * Data model for one coach's scorebook. Pure types: no React, no database.
+ *
+ * Players are identified only by jersey number. Opponents are recorded as
+ * team totals only, never as individual players.
+ */
+
+/**
+ * `single`: a player wears the same number at home and away.
+ * `home-away`: a player may wear different numbers; `playerLinks` says which
+ * home number and away number belong to the same player.
+ */
+export type JerseyMode = 'single' | 'home-away';
+
+export interface PlayerLink {
+  readonly home: string;
+  readonly away: string;
+}
+
+export type Site = 'home' | 'away';
+
+/** One player's line from the scoresheet's scoring summary for one game. */
+export interface PlayerLine {
+  readonly jersey: string;
+  /** Number of periods (1 to 5) the player was slashed in as having played. */
+  readonly periods: number;
+  readonly fouls: number;
+  readonly techs: number;
+  readonly fg2: number;
+  readonly fg3: number;
+  readonly fta: number;
+  readonly ftm: number;
+}
+
+/** An opponent's team totals for one game (from their facing page). */
+export interface TeamTotals {
+  readonly fg2: number;
+  readonly fg3: number;
+  readonly fta: number;
+  readonly ftm: number;
+  readonly fouls: number;
+  readonly techs: number;
+}
+
+export interface Game {
+  readonly id: string;
+  /** ISO date, YYYY-MM-DD. */
+  readonly date: string;
+  readonly opponent: string;
+  readonly site: Site;
+  readonly ourScore: number;
+  readonly oppScore: number;
+  readonly players: readonly PlayerLine[];
+  /** Optional: only when the opponent's page was scanned too. */
+  readonly opponentTotals?: TeamTotals;
+}
+
+export interface Season {
+  readonly id: string;
+  readonly label: string;
+  readonly games: readonly Game[];
+}
+
+export interface Team {
+  /** URL path for the coach's page, e.g. "smith" → bball-scorebook.github.io/smith */
+  readonly slug: string;
+  readonly name: string;
+  readonly jerseyMode: JerseyMode;
+  readonly playerLinks: readonly PlayerLink[];
+  readonly seasons: readonly Season[];
+  /** True for invented demonstration data. */
+  readonly sample?: boolean;
+}

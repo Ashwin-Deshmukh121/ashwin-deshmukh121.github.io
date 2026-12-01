@@ -1,0 +1,87 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { identify, playerTotals, teamSummary, linePoints, ftPct } from '../src/stats/season.ts';
+import { checkGame } from '../src/stats/validate.ts';
+import { SAMPLE_TEAMS } from '../src/data/sample.ts';
+import type { Game, PlayerLine, Season } from '../src/stats/types.ts';
+
+const line = (jersey: string, o: Partial<PlayerLine> = {}): PlayerLine => ({
+  jersey, periods: 1, fouls: 0, techs: 0, fg2: 0, fg3: 0, fta: 0, ftm: 0, ...o,
+});
+
+const game = (id: string, site: 'home' | 'away', players: PlayerLine[], oppScore: number, extra: Partial<Game> = {}): Game => ({
+  id, date: '2027-01-0' + id.slice(-1), opponent: 'Test', site,
+  ourScore: players.reduce((s, l) => s + linePoints(l), 0), oppScore, players, ...extra,
+});
+
+test('points come from 2s, 3s and made free throws', () => {
+  assert.equal(linePoints({ fg2: 3, fg3: 2, ftm: 4 }), 16);
+  assert.equal(ftPct(0, 0), null);
+  assert.equal(ftPct(3, 4), 0.75);
+});
+
+test('single mode: the jersey number is the player, home or away', () => {
+  assert.deepEqual(identify('12', 'home', 'single', []), identify('12', 'away', 'single', []));
+});
+
+test('home-away mode joins linked numbers and leaves unlinked away numbers separate', () => {
+  const links = [{ home: '12', away: '21' }];
+  assert.equal(identify('12', 'home', 'home-away', links).key, identify('21', 'away', 'home-away', links).key);
+  assert.equal(identify('21', 'away', 'home-away', links).label, '#12 / #21');
+  assert.equal(identify('30', 'away', 'home-away', links).label, '#30 (away)');
+  assert.notEqual(identify('30', 'away', 'home-away', links).key, identify('30', 'home', 'home-away', links).key);
+});
+
+test('player totals add across games and count only games played', () => {
+  const season: Season = { id: 's', label: 's', games: [
+    game('g1', 'home', [line('12', { fg2: 2, fg3: 1, fta: 4, ftm: 3, fouls: 2, periods: 4 }), line('5', { periods: 0 })], 30),
+    game('g2', 'away', [line('21', { fg2: 1, fta: 2, ftm: 0, fouls: 1, periods: 3 })], 40),
+  ] };
+  const totals = playerTotals(season, 'home-away', [{ home: '12', away: '21' }]);
+  assert.equal(totals.length, 1, 'a player who did not play is left out');
+  const p = totals[0];
+  assert.equal(p.games, 2);
+  assert.equal(p.periods, 7);
+  assert.equal(p.fouls, 3);
+  assert.equal(p.points, 2 * 2 + 3 + 3 + 2);
+  assert.equal(p.ppg, 6);
+  assert.equal(p.ftPct, 0.5);
+});
+
+test('team summary keeps the record and opponent totals as team totals', () => {
+  const season: Season = { id: 's', label: 's', games: [
+    game('g1', 'home', [line('1', { fg2: 10 })], 15, { opponentTotals: { fg2: 6, fg3: 1, fta: 2, ftm: 0, fouls: 9, techs: 0 } }),
+    game('g2', 'away', [line('1', { fg2: 5 })], 12),
+  ] };
+  const s = teamSummary(season);
+  assert.equal(s.wins, 1);
+  assert.equal(s.losses, 1);
+  assert.equal(s.team.points, 30);
+  assert.equal(s.opponents.points, 27, 'points allowed use every final score');
+  assert.equal(s.opponentDetailGames, 1);
+  assert.equal(s.opponents.fouls, 9);
+});
+
+test('checks flag a score that does not match the player lines', () => {
+  const g = { ...game('g1', 'home', [line('1', { fg2: 2 })], 10), ourScore: 6 };
+  assert.ok(checkGame(g).some(i => i.where === 'Team' && i.level === 'error'));
+});
+
+test('checks flag more free throws made than attempted, and duplicate numbers', () => {
+  const g = game('g1', 'home', [line('1', { fta: 1, ftm: 2 }), line('1')], 0);
+  const msgs = checkGame(g).map(i => i.message).join(' ');
+  assert.match(msgs, /more than attempted/);
+  assert.match(msgs, /appears twice/);
+});
+
+test('sample data passes every scoresheet check', () => {
+  for (const team of SAMPLE_TEAMS) {
+    for (const season of team.seasons) {
+      for (const g of season.games) assert.deepEqual(checkGame(g).filter(i => i.level === 'error'), [], `${team.slug} ${g.id}`);
+    }
+  }
+});
+
+test('sample games never end tied', () => {
+  for (const team of SAMPLE_TEAMS) for (const s of team.seasons) for (const g of s.games) assert.notEqual(g.ourScore, g.oppScore, `${team.slug} ${g.id}`);
+});

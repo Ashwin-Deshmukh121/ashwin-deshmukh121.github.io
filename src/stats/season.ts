@@ -1,0 +1,135 @@
+import type { Game, JerseyMode, PlayerLine, PlayerLink, Season, Site, TeamTotals } from './types.ts';
+
+export const linePoints = (l: { fg2: number; fg3: number; ftm: number }): number => l.fg2 * 2 + l.fg3 * 3 + l.ftm;
+
+/** Free-throw percentage, or null when no free throws were attempted. */
+export const ftPct = (ftm: number, fta: number): number | null => (fta > 0 ? ftm / fta : null);
+
+const playedIn = (l: PlayerLine): boolean =>
+  l.periods > 0 || l.fouls > 0 || l.techs > 0 || l.fg2 > 0 || l.fg3 > 0 || l.fta > 0;
+
+// ---------------------------------------------------------------- player identity
+
+export interface PlayerIdentity {
+  /** Stable key for grouping a player's games. */
+  readonly key: string;
+  /** What the coach sees, e.g. "#12" or "#12 / #21". */
+  readonly label: string;
+  /** Sort value: the number the player is best known by. */
+  readonly sortNumber: number;
+}
+
+const num = (j: string): number => {
+  const n = Number.parseInt(j, 10);
+  return Number.isNaN(n) ? Number.MAX_SAFE_INTEGER : n;
+};
+
+/**
+ * Work out who a jersey number belongs to.
+ * - single mode: the number is the player.
+ * - home-away mode: a home number is the player; an away number linked to a
+ *   home number joins that player; an unlinked away number stands alone.
+ */
+export function identify(jersey: string, site: Site, mode: JerseyMode, links: readonly PlayerLink[]): PlayerIdentity {
+  const j = jersey.trim();
+  if (mode === 'single') return { key: `#${j}`, label: `#${j}`, sortNumber: num(j) };
+  if (site === 'home') {
+    const link = links.find(l => l.home === j);
+    return { key: `#${j}`, label: link && link.away !== j ? `#${j} / #${link.away}` : `#${j}`, sortNumber: num(j) };
+  }
+  const link = links.find(l => l.away === j);
+  if (link) return { key: `#${link.home}`, label: link.away !== link.home ? `#${link.home} / #${link.away}` : `#${link.home}`, sortNumber: num(link.home) };
+  return { key: `away#${j}`, label: `#${j} (away)`, sortNumber: num(j) };
+}
+
+// ---------------------------------------------------------------- player season totals
+
+export interface PlayerTotals {
+  readonly key: string;
+  readonly label: string;
+  readonly sortNumber: number;
+  readonly games: number;
+  readonly periods: number;
+  readonly fouls: number;
+  readonly techs: number;
+  readonly fg2: number;
+  readonly fg3: number;
+  readonly fta: number;
+  readonly ftm: number;
+  readonly points: number;
+  readonly ftPct: number | null;
+  readonly ppg: number;
+}
+
+export function playerTotals(season: Season, mode: JerseyMode, links: readonly PlayerLink[]): PlayerTotals[] {
+  const acc = new Map<string, { id: PlayerIdentity; gameIds: Set<string>; s: Omit<PlayerLine, 'jersey'> }>();
+  for (const game of season.games) {
+    for (const line of game.players) {
+      if (!playedIn(line)) continue;
+      const id = identify(line.jersey, game.site, mode, links);
+      const cur = acc.get(id.key) ?? { id, gameIds: new Set<string>(), s: { periods: 0, fouls: 0, techs: 0, fg2: 0, fg3: 0, fta: 0, ftm: 0 } };
+      cur.gameIds.add(game.id);
+      cur.s = {
+        periods: cur.s.periods + line.periods, fouls: cur.s.fouls + line.fouls, techs: cur.s.techs + line.techs,
+        fg2: cur.s.fg2 + line.fg2, fg3: cur.s.fg3 + line.fg3, fta: cur.s.fta + line.fta, ftm: cur.s.ftm + line.ftm,
+      };
+      acc.set(id.key, cur);
+    }
+  }
+  return [...acc.values()].map(({ id, gameIds, s }) => {
+    const points = linePoints(s);
+    return { key: id.key, label: id.label, sortNumber: id.sortNumber, games: gameIds.size, ...s, points, ftPct: ftPct(s.ftm, s.fta), ppg: points / gameIds.size };
+  });
+}
+
+// ---------------------------------------------------------------- team and opponent totals
+
+export interface SideTotals {
+  readonly games: number;
+  readonly points: number;
+  readonly fg2: number;
+  readonly fg3: number;
+  readonly fta: number;
+  readonly ftm: number;
+  readonly fouls: number;
+  readonly techs: number;
+  readonly ftPct: number | null;
+}
+
+export interface TeamSummary {
+  readonly wins: number;
+  readonly losses: number;
+  readonly team: SideTotals;
+  /** Points allowed always come from the final score; the rest only from games where the opponent page was scanned. */
+  readonly opponents: SideTotals;
+  /** Games whose opponent page was scanned, which the opponent shooting and foul totals are based on. */
+  readonly opponentDetailGames: number;
+}
+
+const emptyCounts = () => ({ fg2: 0, fg3: 0, fta: 0, ftm: 0, fouls: 0, techs: 0 });
+
+const add = (a: ReturnType<typeof emptyCounts>, b: TeamTotals | PlayerLine) => ({
+  fg2: a.fg2 + b.fg2, fg3: a.fg3 + b.fg3, fta: a.fta + b.fta, ftm: a.ftm + b.ftm, fouls: a.fouls + b.fouls, techs: a.techs + b.techs,
+});
+
+export function teamSummary(season: Season): TeamSummary {
+  let wins = 0, losses = 0, pf = 0, pa = 0, detail = 0;
+  let us = emptyCounts(), them = emptyCounts();
+  for (const g of season.games) {
+    if (g.ourScore > g.oppScore) wins++; else if (g.ourScore < g.oppScore) losses++;
+    pf += g.ourScore; pa += g.oppScore;
+    for (const l of g.players) us = add(us, l);
+    if (g.opponentTotals) { them = add(them, g.opponentTotals); detail++; }
+  }
+  const n = season.games.length;
+  return {
+    wins, losses, opponentDetailGames: detail,
+    team: { games: n, points: pf, ...us, ftPct: ftPct(us.ftm, us.fta) },
+    opponents: { games: n, points: pa, ...them, ftPct: ftPct(them.ftm, them.fta) },
+  };
+}
+
+/** Game result from our side: W, L or T. */
+export const result = (g: Game): 'W' | 'L' | 'T' => (g.ourScore > g.oppScore ? 'W' : g.ourScore < g.oppScore ? 'L' : 'T');
+
+export const byDate = (games: readonly Game[]): Game[] => [...games].sort((a, b) => a.date.localeCompare(b.date));

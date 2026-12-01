@@ -1,0 +1,82 @@
+import type { Season } from '../stats/types.ts';
+import { byDate, result, type TeamSummary } from '../stats/season.ts';
+import { pct, per, shortDate } from './format.ts';
+
+function Card({ label, value, note }: { label: string; value: string; note?: string }) {
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white p-4">
+      <div className="text-xs font-semibold uppercase tracking-wide text-zinc-500">{label}</div>
+      <div className="num mt-1 text-2xl font-bold">{value}</div>
+      {note && <div className="mt-0.5 text-xs text-zinc-500">{note}</div>}
+    </div>
+  );
+}
+
+export function TeamTab({ season, summary }: { season: Season; summary: TeamSummary }) {
+  const t = summary.team;
+  const n = t.games;
+  const rows: [string, number, string][] = [
+    ['Points', t.points, per(t.points, n)],
+    ['2-point field goals', t.fg2, per(t.fg2, n)],
+    ['3-point field goals', t.fg3, per(t.fg3, n)],
+    ['Free throws made', t.ftm, per(t.ftm, n)],
+    ['Free throws attempted', t.fta, per(t.fta, n)],
+    ['Personal fouls', t.fouls, per(t.fouls, n)],
+    ['Technical fouls', t.techs, per(t.techs, n)],
+  ];
+  return (
+    <section className="space-y-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Card label="Record" value={`${summary.wins}–${summary.losses}`} note={`${n} games`} />
+        <Card label="Points per game" value={per(t.points, n)} />
+        <Card label="Allowed per game" value={per(summary.opponents.points, n)} />
+        <Card label="Free-throw %" value={pct(t.ftPct)} note={`${t.ftm} of ${t.fta}`} />
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <div>
+          <h2 className="mb-2 font-semibold">Team totals</h2>
+          <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+            <table className="num w-full text-sm">
+              <thead className="bg-zinc-100 text-xs uppercase tracking-wide text-zinc-600">
+                <tr><th className="px-3 py-2 text-left">Stat</th><th className="px-3 py-2 text-right">Season</th><th className="px-3 py-2 text-right">Per game</th></tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {rows.map(([label, total, pg]) => (
+                  <tr key={label}><th scope="row" className="px-3 py-2 text-left font-medium">{label}</th><td className="px-3 py-2 text-right">{total}</td><td className="px-3 py-2 text-right">{pg}</td></tr>
+                ))}
+                <tr><th scope="row" className="px-3 py-2 text-left font-medium">Free-throw %</th><td className="px-3 py-2 text-right" colSpan={2}>{pct(t.ftPct)}</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h2 className="mb-2 font-semibold">Games</h2>
+          <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
+            <table className="num w-full text-sm">
+              <thead className="bg-zinc-100 text-xs uppercase tracking-wide text-zinc-600">
+                <tr><th className="px-3 py-2 text-left">Date</th><th className="px-3 py-2 text-left">Opponent</th><th className="px-3 py-2 text-right">Score</th><th className="px-3 py-2 text-center">Result</th></tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {byDate(season.games).map(g => {
+                  const r = result(g);
+                  return (
+                    <tr key={g.id}>
+                      <td className="px-3 py-2 whitespace-nowrap">{shortDate(g.date)}</td>
+                      <td className="px-3 py-2">{g.site === 'away' ? '@ ' : 'vs. '}{g.opponent}</td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap">{g.ourScore}–{g.oppScore}</td>
+                      <td className="px-3 py-2 text-center">
+                        <span className={`inline-block w-6 rounded font-bold ${r === 'W' ? 'bg-zinc-900 text-white' : 'bg-zinc-200 text-zinc-700'}`}>{r}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

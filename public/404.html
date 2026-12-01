@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>Opening Scorebook…</title></head>
+<body>
+<p>Opening Scorebook… <a href="/">Open the home page</a></p>
+<script>
+  // GitHub Pages has no server routing. Turn a clean coach link such as
+  // /smith into the app's hash route /#/smith so shared links keep working.
+  (function () {
+    var route = window.location.pathname.replace(/^\/+/, '');
+    window.location.replace('/#/' + route + window.location.search);
+  }());
+</script>
+</body>
+</html>
