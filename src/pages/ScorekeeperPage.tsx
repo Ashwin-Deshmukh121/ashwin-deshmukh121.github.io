@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Session } from '@supabase/supabase-js';
 import { supabase } from '../data/client.ts';
 import {
@@ -9,6 +9,8 @@ import { blankDraft, draftFromGame, draftToGame, type Draft } from '../scan/draf
 import { GameEditor } from '../components/keeper/GameEditor.tsx';
 import { TeamSettings, type TeamForm } from '../components/keeper/TeamSettings.tsx';
 import { shortDate } from '../components/format.ts';
+import { loadGame, saveGame as saveLive } from '../live/storage.ts';
+import { toDraft } from '../live/game.ts';
 
 function Shell({ children, onSignOut }: { children: React.ReactNode; onSignOut?: () => void }) {
   return (
@@ -18,7 +20,10 @@ function Shell({ children, onSignOut }: { children: React.ReactNode; onSignOut?:
           <Link to="/" className="text-sm font-medium text-zinc-500 hover:text-zinc-800">Scorebook</Link>
           <h1 className="text-2xl font-bold tracking-tight">Scorekeeper</h1>
         </div>
-        {onSignOut && <button type="button" onClick={onSignOut} className="text-sm font-semibold text-zinc-600 hover:text-zinc-900">Sign out</button>}
+        <div className="flex items-center gap-4">
+          <Link to="/live" className="text-sm font-semibold text-accent underline">Live scoring</Link>
+          {onSignOut && <button type="button" onClick={onSignOut} className="text-sm font-semibold text-zinc-600 hover:text-zinc-900">Sign out</button>}
+        </div>
       </div>
       {children}
     </main>
@@ -54,7 +59,9 @@ type View =
   | { kind: 'team'; form: TeamForm }
   | { kind: 'game'; seasonId: string; gameId?: string; draft: Draft };
 
-function Dashboard() {
+function Dashboard({ liveId }: { liveId?: string }) {
+  const navigate = useNavigate();
+  const live = liveId ? loadGame(liveId) : null;
   const [teams, setTeams] = useState<TeamRecord[] | null>(null);
   const [teamId, setTeamId] = useState<string>('');
   const [seasonId, setSeasonId] = useState<string>('');
@@ -104,6 +111,10 @@ function Dashboard() {
         onCancel={() => setView({ kind: 'home' })}
         onSave={async d => {
           await saveGame(view.seasonId, draftToGame(d), view.gameId);
+          if (live && !view.gameId) {
+            saveLive({ ...live, submittedAt: new Date().toISOString() });
+            navigate('/scorekeeper', { replace: true });
+          }
           await reload(teamId, view.seasonId);
           setView({ kind: 'home' });
           setFlash(`Saved: ${d.site === 'away' ? '@' : 'vs.'} ${d.opponent.trim()}, ${d.ourScore}–${d.oppScore}.`);
@@ -118,6 +129,18 @@ function Dashboard() {
     <div className="space-y-5">
       {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
       {flash && <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{flash}</p>}
+      {liveId && !live && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">That live game is not on this laptop.</p>}
+      {live && (
+        <div className="rounded-xl border-2 border-accent bg-accent-soft/40 p-4">
+          <h2 className="font-bold">Submit the live game</h2>
+          <p className="num mt-1 text-sm text-zinc-700">
+            {shortDate(live.date)} · {live.usName || 'Our team'} {toDraft(live).ourScore}–{toDraft(live).oppScore} {live.themName || 'Opponent'}.
+            Choose the team and season below, then review and save. Only jersey numbers are sent.
+          </p>
+          <button type="button" disabled={!season} onClick={() => season && setView({ kind: 'game', seasonId: season.id, draft: toDraft(live) })}
+            className="mt-3 rounded-lg bg-accent px-4 py-2 font-semibold text-white disabled:opacity-40">Review and save to {team?.name ?? '…'}{season ? ` (${season.label})` : ''}</button>
+        </div>
+      )}
 
       {teams.length === 0 ? (
         <div className="rounded-xl border border-zinc-200 bg-white p-4">
@@ -205,6 +228,7 @@ function defaultSeasonLabel(now = new Date()) {
 }
 
 export function ScorekeeperPage() {
+  const { liveId } = useParams();
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [editor, setEditor] = useState<boolean | undefined>(undefined);
 
@@ -233,5 +257,5 @@ export function ScorekeeperPage() {
       </Shell>
     );
   }
-  return <Shell onSignOut={signOut}><Dashboard /></Shell>;
+  return <Shell onSignOut={signOut}><Dashboard liveId={liveId} /></Shell>;
 }

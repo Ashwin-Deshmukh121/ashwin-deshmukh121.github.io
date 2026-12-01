@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import type { LiveGame, Period, RosterEntry, Side } from '../live/game.ts';
+import * as G from '../live/game.ts';
+import { deleteGame, listGames, loadGame, newId, saveGame } from '../live/storage.ts';
+import { TeamPanel, type PanelActions } from '../components/live/TeamPanel.tsx';
+import { shortDate } from '../components/format.ts';
+
+function useOnline() {
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
+  return online;
+}
+
+// ------------------------------------------------------------------ list
+
+function GameList() {
+  const navigate = useNavigate();
+  const [games, setGames] = useState(listGames);
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-8">
+      <Link to="/scorekeeper" className="text-sm font-medium text-zinc-500 hover:text-zinc-800">Scorekeeper</Link>
+      <h1 className="text-2xl font-bold tracking-tight">Live scoring</h1>
+      <p className="mt-2 text-sm text-zinc-600">
+        Games are saved on this laptop after every click and work without internet. Player names stay on this laptop;
+        submitting sends jersey numbers only.
+      </p>
+      <button type="button" onClick={() => { const g = G.newGame(newId(), new Date()); saveGame(g); navigate(`/live/${g.id}`); }}
+        className="mt-5 rounded-lg bg-accent px-5 py-3 text-lg font-semibold text-white">+ New game</button>
+      <ul className="mt-6 divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white">
+        {games.length === 0 && <li className="p-4 text-sm text-zinc-500">No games on this laptop yet.</li>}
+        {games.map(g => (
+          <li key={g.id} className="flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
+            <Link to={`/live/${g.id}`} className="num font-medium hover:underline">
+              {shortDate(g.date)} · {g.usName || 'Our team'} {G.score(g, 'us')}–{G.score(g, 'them')} {g.themName || 'Opponent'}
+              {g.submittedAt ? <span className="ml-2 rounded bg-emerald-100 px-1.5 py-0.5 text-xs text-emerald-900">submitted</span> : null}
+            </Link>
+            <button type="button" className="text-red-700 underline" onClick={() => {
+              if (!window.confirm('Delete this game from this laptop? Submitted games stay on the website.')) return;
+              deleteGame(g.id); setGames(listGames());
+            }}>Delete</button>
+          </li>
+        ))}
+      </ul>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------ setup
+
+function RosterEditor({ title, roster, onChange }: { title: string; roster: RosterEntry[]; onChange: (r: RosterEntry[]) => void }) {
+  const rows = roster.length ? roster : [{ jersey: '', name: '' }];
+  const set = (i: number, patch: Partial<RosterEntry>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const nums = rows.map(r => r.jersey).filter(Boolean);
+  const dup = new Set(nums).size !== nums.length;
+  return (
+    <div className="rounded-xl border border-zinc-200 bg-white p-3">
+      <h3 className="mb-2 font-semibold">{title}</h3>
+      <table className="text-sm">
+        <thead className="text-xs text-zinc-500"><tr><th className="pr-2 text-left font-medium">No.</th><th className="text-left font-medium">Name (stays on this laptop)</th><th /></tr></thead>
+        <tbody>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              <td className="py-0.5 pr-2"><input aria-label="Jersey number" value={r.jersey} inputMode="numeric" maxLength={2}
+                onChange={e => set(i, { jersey: e.target.value.replace(/\D/g, '') })} className="w-14 rounded-md border border-zinc-300 px-2 py-1 text-right font-semibold" /></td>
+              <td className="py-0.5"><input aria-label="Player name" value={r.name} maxLength={40} onChange={e => set(i, { name: e.target.value })}
+                onKeyDown={e => { if (e.key === 'Enter' && i === rows.length - 1) onChange([...rows, { jersey: '', name: '' }]); }}
+                className="w-48 rounded-md border border-zinc-300 px-2 py-1" /></td>
+              <td><button type="button" aria-label="Remove player" onClick={() => onChange(rows.filter((_, j) => j !== i))} className="px-2 text-zinc-400 hover:text-red-700">✕</button></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <button type="button" onClick={() => onChange([...rows, { jersey: '', name: '' }])} className="mt-2 text-sm font-semibold text-accent underline">Add player</button>
+      {dup && <p className="mt-1 text-xs text-red-700">Each number can be used once; duplicates are dropped.</p>}
+    </div>
+  );
+}
+
+function Setup({ g, onDone, onChange }: { g: LiveGame; onDone: () => void; onChange: (g: LiveGame) => void }) {
+  const [draft, setDraft] = useState<{ us: RosterEntry[]; them: RosterEntry[] }>({ us: g.rosters.us, them: g.rosters.them });
+  const finish = () => {
+    let next = G.setRoster(g, 'us', draft.us);
+    next = G.setRoster(next, 'them', draft.them);
+    onChange(next);
+    onDone();
+  };
+  return (
+    <main className="mx-auto max-w-5xl px-4 py-6">
+      <Link to="/live" className="text-sm font-medium text-zinc-500 hover:text-zinc-800">Live scoring</Link>
+      <h1 className="text-2xl font-bold tracking-tight">Before the game</h1>
+      <div className="mt-4 grid gap-3 rounded-xl border border-zinc-200 bg-white p-3 sm:grid-cols-4">
+        <label className="text-sm"><span className="mb-1 block text-zinc-600">Date</span>
+          <input type="date" value={g.date} onChange={e => onChange({ ...g, date: e.target.value })} className="w-full rounded-md border border-zinc-300 px-2 py-1.5" /></label>
+        <label className="text-sm"><span className="mb-1 block text-zinc-600">Our team</span>
+          <input value={g.usName} maxLength={60} placeholder="e.g. Norup" onChange={e => onChange({ ...g, usName: e.target.value })} className="w-full rounded-md border border-zinc-300 px-2 py-1.5" /></label>
+        <label className="text-sm"><span className="mb-1 block text-zinc-600">Opponent</span>
+          <input value={g.themName} maxLength={80} placeholder="School or team" onChange={e => onChange({ ...g, themName: e.target.value })} className="w-full rounded-md border border-zinc-300 px-2 py-1.5" /></label>
+        <fieldset className="text-sm"><legend className="mb-1 text-zinc-600">Where</legend>
+          <div className="flex gap-2">
+            {(['home', 'away'] as const).map(s => (
+              <label key={s} className={`flex-1 cursor-pointer rounded-md border px-3 py-1.5 text-center font-medium ${g.site === s ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300'}`}>
+                <input type="radio" name="site" className="sr-only" checked={g.site === s} onChange={() => onChange({ ...g, site: s })} />{s === 'home' ? 'Home' : 'Away'}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      </div>
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <RosterEditor title={g.usName || 'Our team'} roster={draft.us} onChange={us => setDraft(d => ({ ...d, us }))} />
+        <RosterEditor title={g.themName || 'Opponent'} roster={draft.them} onChange={them => setDraft(d => ({ ...d, them }))} />
+      </div>
+      <button type="button" onClick={finish} className="mt-5 rounded-lg bg-accent px-6 py-3 text-lg font-semibold text-white">Start scoring</button>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------ scoring
+
+function Scoring({ g, apply, undo, canUndo, onSetup, saveFailed }: {
+  g: LiveGame; apply: (f: (g: LiveGame) => LiveGame) => void; undo: () => void; canUndo: boolean; onSetup: () => void; saveFailed: boolean;
+}) {
+  const online = useOnline();
+  const navigate = useNavigate();
+  const [pobSide, setPobSide] = useState<Side>('us');
+  const [pobClock, setPobClock] = useState('');
+  const act: PanelActions = {
+    addFieldGoal: (s, j) => apply(x => G.addFieldGoal(x, s, j)),
+    cycleFieldGoal: id => apply(x => G.cycleFieldGoal(x, id)),
+    addFreeThrow: (s, j) => apply(x => G.addFreeThrow(x, s, j)),
+    cycleFreeThrow: id => apply(x => G.cycleFreeThrow(x, id)),
+    addFoul: (s, j) => apply(x => G.addFoul(x, s, j)),
+    addTech: (s, j) => apply(x => G.addTech(x, s, j)),
+    togglePlayed: (s, j) => apply(x => G.togglePlayed(x, s, j)),
+    addTimeout: s => apply(x => G.addTimeout(x, s)),
+    addCoachTech: s => apply(x => G.addCoachTech(x, s)),
+    removeMark: id => apply(x => G.removeMark(x, id)),
+  };
+  const us = g.usName || 'Our team', them = g.themName || 'Opponent';
+  const periods = G.periodCount(g);
+  const pp = { us: G.periodPoints(g, 'us'), them: G.periodPoints(g, 'them') };
+  const alerts = G.alerts(g);
+  const pobs = g.marks.filter((m): m is Extract<G.Mark, { kind: 'pob' }> => m.kind === 'pob');
+
+  return (
+    <main className="mx-auto max-w-[1440px] px-3 pb-16">
+      <div className="sticky top-0 z-20 -mx-3 border-b border-zinc-200 bg-zinc-50/95 px-3 py-2 backdrop-blur">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <Link to="/live" className="text-sm font-medium text-zinc-500 hover:text-zinc-800">← Games</Link>
+          <div className="num text-2xl font-bold tracking-tight" aria-live="polite">
+            {us} <span className="text-accent">{G.score(g, 'us')}</span> – <span>{G.score(g, 'them')}</span> {them}
+          </div>
+          <div role="radiogroup" aria-label="Current period" className="flex overflow-hidden rounded-lg border border-zinc-300">
+            {G.PERIOD_LABELS.map((label, p) => (
+              <button key={label} type="button" role="radio" aria-checked={g.period === p} onClick={() => apply(x => G.setPeriod(x, p as Period))}
+                className={`px-3 py-1.5 text-sm font-semibold ${g.period === p ? 'bg-zinc-900 text-white' : 'bg-white text-zinc-700 hover:bg-zinc-100'}`}>{label}</button>
+            ))}
+          </div>
+          <button type="button" onClick={undo} disabled={!canUndo} className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm font-semibold disabled:opacity-40">↶ Undo</button>
+          <button type="button" onClick={onSetup} className="text-sm font-semibold text-zinc-600 underline">Edit setup</button>
+          <span className={`ml-auto rounded-full px-2.5 py-1 text-xs font-semibold ${online ? 'bg-emerald-100 text-emerald-900' : 'bg-zinc-200 text-zinc-700'}`}>
+            {online ? 'Online' : 'Offline · saving on this laptop'}
+          </span>
+          <button type="button" disabled={!online} title={online ? undefined : 'Connect to the internet to submit'}
+            onClick={() => navigate(`/scorekeeper/submit/${g.id}`)}
+            className="rounded-lg bg-accent px-4 py-1.5 font-semibold text-white disabled:opacity-40">{g.submittedAt ? 'Submit again' : 'Submit game'}</button>
+        </div>
+        {saveFailed && <p role="alert" className="mt-2 rounded bg-red-100 px-2 py-1 text-sm text-red-900">This browser could not save the last change. Keep the paper book going and do not close this tab.</p>}
+        {alerts.length > 0 && (
+          <ul className="mt-2 flex flex-wrap gap-2" aria-live="polite">
+            {alerts.map((a, i) => (
+              <li key={i} className={`rounded px-2 py-1 text-sm font-medium ${a.level === 'stop' ? 'bg-red-100 text-red-900' : a.level === 'warn' ? 'bg-orange-100 text-orange-900' : 'bg-zinc-200 text-zinc-800'}`}>{a.text}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="mt-3 flex flex-wrap items-start gap-4">
+        <table className="num rounded-xl border border-zinc-200 bg-white text-sm">
+          <thead className="text-xs text-zinc-500">
+            <tr><th className="px-2 py-1 text-left font-medium">Period scores</th>
+              {Array.from({ length: periods }, (_, p) => <th key={p} className={`px-2 py-1 font-medium ${p === g.period ? 'text-accent' : ''}`}>{G.PERIOD_LABELS[p]}</th>)}
+              <th className="px-2 py-1 font-semibold">Final</th></tr>
+          </thead>
+          <tbody>
+            {(['us', 'them'] as Side[]).map(s => {
+              let run = 0;
+              return (
+                <tr key={s} className="border-t border-zinc-100">
+                  <th className="px-2 py-1 text-left font-semibold">{s === 'us' ? us : them}</th>
+                  {pp[s].map((v, p) => {
+                    run += v;
+                    const future = p > g.period && !g.marks.some(m => m.period === p);
+                    return <td key={p} className="px-2 py-1 text-center" title={future ? undefined : `${v} in the ${G.PERIOD_LABELS[p]}`}>{future ? '' : run}</td>;
+                  })}
+                  <td className="px-2 py-1 text-center font-bold">{G.score(g, s)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+
+        <form className="flex flex-wrap items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm" onSubmit={e => {
+          e.preventDefault();
+          if (!pobClock.trim()) return;
+          apply(x => G.addPob(x, pobSide, pobClock));
+          setPobClock('');
+          setPobSide(s => (s === 'us' ? 'them' : 'us'));
+        }}>
+          <span className="font-semibold">POB</span>
+          {(['us', 'them'] as Side[]).map(s => (
+            <button key={s} type="button" onClick={() => setPobSide(s)} aria-pressed={pobSide === s}
+              className={`rounded-md border px-2 py-1 font-medium ${pobSide === s ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-300'}`}>{s === 'us' ? us : them}</button>
+          ))}
+          <input aria-label="Time left on the clock" value={pobClock} onChange={e => setPobClock(e.target.value.replace(/[^\d:]/g, '').slice(0, 5))}
+            placeholder="time left" className="w-20 rounded-md border border-zinc-300 px-2 py-1 text-right" />
+          <button type="submit" className="font-semibold text-accent underline">Add</button>
+          <div className="flex max-w-xl flex-wrap gap-1">
+            {pobs.slice(-12).map((m, i, arr) => (
+              <button key={m.id} type="button" title="Click to remove" onClick={() => act.removeMark(m.id)}
+                className={`rounded border px-1.5 py-0.5 text-xs ${i > 0 && arr[i - 1].period !== m.period ? 'ml-2' : ''} border-zinc-300 hover:border-red-400`}>
+                {(m.side === 'us' ? us : them).slice(0, 8)} {m.clock} <span className="text-zinc-400">{G.PERIOD_LABELS[m.period]}</span>
+              </button>
+            ))}
+          </div>
+        </form>
+      </div>
+
+      <div className="mt-3 grid gap-4 min-[1240px]:grid-cols-2">
+        <TeamPanel g={g} side="us" act={act} />
+        <TeamPanel g={g} side="them" act={act} />
+      </div>
+      <p className="mt-3 text-xs text-zinc-500">
+        In the period column, click above the dashed line to add a 2 (click it again for a 3, again to remove) and below it to add a free throw
+        (click for made, again to remove). Click a foul, time-out or POB entry to remove it. Undo reverses the last click.
+      </p>
+    </main>
+  );
+}
+
+// ------------------------------------------------------------------ page
+
+export function LivePage() {
+  const { id } = useParams();
+  if (!id) return <GameList />;
+  return <LiveGameScreen key={id} id={id} />;
+}
+
+function LiveGameScreen({ id }: { id: string }) {
+  const [g, setG] = useState<LiveGame | null>(() => loadGame(id));
+  const [history, setHistory] = useState<LiveGame[]>([]);
+  const [setup, setSetup] = useState(() => { const x = loadGame(id); return !x || (x.rosters.us.length === 0 && x.rosters.them.length === 0); });
+  const [saveFailed, setSaveFailed] = useState(false);
+
+  // Refs hold the latest game and undo history so rapid clicks never act on a stale copy.
+  const gRef = useRef(g);
+  const historyRef = useRef<LiveGame[]>([]);
+  const show = (next: LiveGame) => { gRef.current = next; setG(next); setSaveFailed(!saveGame(next)); };
+
+  const commit = useCallback((next: LiveGame) => show(next), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const apply = useCallback((f: (g: LiveGame) => LiveGame) => {
+    const prev = gRef.current;
+    if (!prev) return;
+    const next = f(prev);
+    if (next === prev) return;
+    historyRef.current = [...historyRef.current.slice(-199), prev];
+    setHistory(historyRef.current);
+    show(next);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const undo = useCallback(() => {
+    const h = historyRef.current;
+    if (!h.length) return;
+    historyRef.current = h.slice(0, -1);
+    setHistory(historyRef.current);
+    show(h[h.length - 1]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !(e.target instanceof HTMLInputElement)) { e.preventDefault(); undo(); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo]);
+
+  if (!g) return <main className="mx-auto max-w-xl p-6"><p>This game is not on this laptop.</p><Link to="/live" className="text-accent underline">Live scoring</Link></main>;
+  if (setup) return <Setup g={g} onChange={commit} onDone={() => setSetup(false)} />;
+  return <Scoring g={g} apply={apply} undo={undo} canUndo={history.length > 0} onSetup={() => setSetup(true)} saveFailed={saveFailed} />;
+}

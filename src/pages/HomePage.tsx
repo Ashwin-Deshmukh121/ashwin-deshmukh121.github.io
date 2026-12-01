@@ -15,6 +15,11 @@ export function HomePage() {
         Each team has its own page. Ask your scorekeeper for your team's link.
       </p>
 
+      <p className="mt-3 text-sm text-zinc-500">
+        Scorekeepers: <Link to="/live" className="font-medium text-accent underline underline-offset-4">live scoring</Link> ·{' '}
+        <Link to="/scorekeeper" className="font-medium text-accent underline underline-offset-4">scorekeeper sign-in</Link>
+      </p>
+
       <section className="mt-10 rounded-xl border border-zinc-200 bg-white p-5">
         <h2 className="font-semibold">See an example</h2>
         <p className="mt-1 text-sm text-zinc-600">These teams and every number on their pages are invented.</p>

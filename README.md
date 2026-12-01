@@ -36,6 +36,24 @@ foul sends the other team to the line for two shots.
   with the scoresheet checks from `src/stats/validate.ts`, correct, and save;
 - edit or delete games.
 
+## Live scoring
+
+`/live` keeps a game on a laptop during play, alongside the paper book:
+
+- before the game: date, both teams, jersey numbers and (optional) names;
+- pick the period at the top; each click lands in that period. Above a player's
+  dashed line adds a 2 (click again for 3, again to remove); below it adds a free
+  throw (click for made, again to remove). Fouls, technicals, periods played,
+  time-outs, coach technicals and POB are clicks too. Undo (or Ctrl/Cmd+Z) reverses
+  the last click;
+- totals, FT %, the running score, period scores and team fouls fill themselves in,
+  with alerts for the 5th team foul, 4 and 5 personal fouls, and the last time-out;
+- works offline after one online visit (`public/sw.js`); every click is saved on
+  the laptop (`src/live/storage.ts`). **Submit** opens the usual review screen and
+  sends jersey numbers only; names never leave the laptop.
+
+The rules live in `src/live/game.ts` (tested in `tests/live.test.ts`).
+
 Connecting a Supabase project is described in [docs/SETUP.md](docs/SETUP.md).
 Without it, the site still shows the two sample teams.
 
