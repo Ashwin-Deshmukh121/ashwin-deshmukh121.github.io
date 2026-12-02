@@ -53,6 +53,13 @@ foul sends the other team to the line for two shots.
   sends jersey numbers only; names never leave the laptop.
 
 The rules live in `src/live/game.ts` (tested in `tests/live.test.ts`).
+**Practice game (sample rosters)** on the `/live` page starts a game with two invented
+teams of ten (`src/live/samples.ts`) for trying it out.
+
+## Printable scorebook
+
+`print/` holds the Python scripts that draw the paper scorebook and the finished
+24-page PDF. See [print/README.md](print/README.md).
 
 Connecting a Supabase project is described in [docs/SETUP.md](docs/SETUP.md).
 Without it, the site still shows the two sample teams.
@@ -94,6 +101,7 @@ src/stats/       Pure data model, season totals and scoresheet checks (no React)
 src/data/        Team data: sample teams, Supabase client, row mapping, editor writes
 src/scan/        Scan shape, scan-to-draft mapping, photo shrinking
 supabase/        Database setup SQL and the scan function
+print/           Printable scorebook: PDF scripts and the finished book
 src/pages/       Home page and coach season page
 src/components/  The three tabs and formatting helpers
 tests/           node --test tests for the calculations and checks

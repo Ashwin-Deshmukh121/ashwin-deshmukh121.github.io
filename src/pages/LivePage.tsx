@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { LiveGame, Period, RosterEntry, Side } from '../live/game.ts';
 import * as G from '../live/game.ts';
 import { deleteGame, listGames, loadGame, newId, saveGame } from '../live/storage.ts';
+import { practiceGame } from '../live/samples.ts';
 import { TeamPanel, type PanelActions } from '../components/live/TeamPanel.tsx';
 import { shortDate } from '../components/format.ts';
 
@@ -29,8 +30,13 @@ function GameList() {
         Games are saved on this laptop after every click and work without internet. Player names stay on this laptop;
         submitting sends jersey numbers only.
       </p>
-      <button type="button" onClick={() => { const g = G.newGame(newId(), new Date()); saveGame(g); navigate(`/live/${g.id}`); }}
-        className="mt-5 rounded-lg bg-accent px-5 py-3 text-lg font-semibold text-white">+ New game</button>
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={() => { const g = G.newGame(newId(), new Date()); saveGame(g); navigate(`/live/${g.id}`); }}
+          className="rounded-lg bg-accent px-5 py-3 text-lg font-semibold text-white">+ New game</button>
+        <button type="button" onClick={() => { const g = practiceGame(newId(), new Date()); saveGame(g); navigate(`/live/${g.id}`); }}
+          className="rounded-lg border border-zinc-300 bg-white px-4 py-3 font-semibold text-zinc-800 hover:bg-zinc-100">Practice game (sample rosters)</button>
+      </div>
+      <p className="mt-2 text-xs text-zinc-500">The practice game fills in two made-up teams of ten so you can try every click. Delete it when you're done.</p>
       <ul className="mt-6 divide-y divide-zinc-200 rounded-xl border border-zinc-200 bg-white">
         {games.length === 0 && <li className="p-4 text-sm text-zinc-500">No games on this laptop yet.</li>}
         {games.map(g => (

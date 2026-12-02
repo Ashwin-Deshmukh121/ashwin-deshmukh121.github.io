@@ -127,3 +127,15 @@ test('export: jersey numbers only, opponent as totals, and it passes every score
   assert.deepEqual(d.oppPeriods, { points: [0, 2, 0, 0, 0], teamFouls: [0, 2, 0, 0, 0] });
   assert.deepEqual(checkGame({ id: 'x', ...draftToGame(d) }).filter(i => i.level === 'error'), []);
 });
+
+import { practiceGame, PRACTICE_ROSTERS } from '../src/live/samples.ts';
+
+test('the practice game starts with two full, valid rosters', () => {
+  const g = practiceGame('p', new Date('2027-01-08T18:00:00'));
+  assert.equal(g.rosters.us.length, PRACTICE_ROSTERS.us.length);
+  assert.equal(g.rosters.them.length, PRACTICE_ROSTERS.them.length);
+  assert.equal(new Set(g.rosters.us.map(r => r.jersey)).size, 10);
+  const d = toDraft(addFieldGoal(g, 'us', '12'));
+  assert.equal(d.opponent, 'Practice Owls');
+  assert.equal(JSON.stringify(d).includes('Quinn'), false);
+});
